@@ -65,6 +65,27 @@ def require_public_headers(response: requests.Response, filename: str):
         raise RuntimeError(f"unsafe inline response headers mismatch: {filename}")
 
 
+def solve_login_captcha(session: requests.Session, base_url: str, timeout: float) -> dict:
+    """Fetch a slider challenge and read its answer from the local Django cache.
+
+    The smoke test runs on the Django host (see docs/deployment.md), so the
+    challenge issued by the local Gunicorn shares the same file-based cache.
+    """
+    from django.core.cache import cache
+
+    from apps.user.captcha import CACHE_PREFIX
+
+    response = session.get(base_url + "/api/auth/captcha/", timeout=timeout)
+    require_response(response, 200, "captcha")
+    data = response.json()["data"]
+    challenge = cache.get(CACHE_PREFIX + data["captcha_id"])
+    if not challenge:
+        raise RuntimeError(
+            "captcha challenge not found in the local cache; run this smoke test on the Django host"
+        )
+    return {"captcha_id": data["captcha_id"], "captcha_x": challenge["x"]}
+
+
 def main() -> int:
     args = parse_args()
     bootstrap_django()
@@ -90,9 +111,10 @@ def main() -> int:
     created_ids: list[int] = []
 
     try:
+        captcha = solve_login_captcha(session, base_url, args.timeout)
         login = session.post(
             base_url + "/api/auth/login/",
-            json={"username": username, "password": password},
+            json={"username": username, "password": password, **captcha},
             timeout=args.timeout,
         )
         require_response(login, 200, "login")

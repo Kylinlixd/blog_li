@@ -21,7 +21,9 @@ from django.conf.urls.static import static
 from rest_framework.routers import DefaultRouter
 from django.http import JsonResponse
 
-from apps.user.views import UserViewSet, CookieTokenRefreshView
+from apps.user.views import (
+    UserViewSet, CookieTokenRefreshView, SliderCaptchaView, TwoFactorVerifyView,
+)
 from apps.dynamic.translation_view import DynamicTranslationView
 from apps.dynamic.views import (
     DynamicViewSet, HotDynamicsView, RecentDynamicsView, 
@@ -93,6 +95,7 @@ urlpatterns = [
     path('api/', include(router.urls)),
     
     # 认证相关
+    path('api/auth/captcha/', SliderCaptchaView.as_view(), name='login-captcha'),
     path('api/auth/login/', UserViewSet.as_view({'post': 'login'}), name='login'),
     path('api/auth/register/', UserViewSet.as_view({'post': 'register'}), name='register'),
     path('api/auth/logout/', UserViewSet.as_view({'post': 'logout'}), name='logout'),
@@ -100,6 +103,12 @@ urlpatterns = [
     path('api/auth/info/', UserViewSet.as_view({'get': 'info'}), name='user-info'),
     path('api/auth/password/', UserViewSet.as_view({'put': 'password'}), name='change-password'),
     path('api/auth/profile/', UserViewSet.as_view({'put': 'profile'}), name='update-profile'),
+    # 两步验证（TOTP）
+    path('api/auth/2fa/verify/', TwoFactorVerifyView.as_view(), name='two-factor-verify'),
+    path('api/auth/2fa/setup/', UserViewSet.as_view({'post': 'two_factor_setup'}), name='two-factor-setup'),
+    path('api/auth/2fa/enable/', UserViewSet.as_view({'post': 'two_factor_enable'}), name='two-factor-enable'),
+    path('api/auth/2fa/disable/', UserViewSet.as_view({'post': 'two_factor_disable'}), name='two-factor-disable'),
+    path('api/auth/2fa/status/', UserViewSet.as_view({'get': 'two_factor_status'}), name='two-factor-status'),
     
     # 文件上传API
     path('api/upload/', include('apps.upload.urls')),

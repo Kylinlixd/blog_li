@@ -27,6 +27,22 @@ class PublicUserSerializer(serializers.ModelSerializer):
 class UserLoginSerializer(serializers.Serializer):
     username = serializers.CharField()
     password = serializers.CharField(write_only=True)
+    # 验证码字段设为可选，缺失时由登录视图返回明确的 428 业务响应。
+    captcha_id = serializers.CharField(required=False, allow_blank=True, max_length=128)
+    captcha_x = serializers.IntegerField(required=False)
+
+
+class TwoFactorVerifySerializer(serializers.Serializer):
+    token = serializers.CharField(max_length=128)
+    code = serializers.CharField(max_length=16)
+
+
+class TwoFactorEnableSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=16)
+
+
+class TwoFactorDisableSerializer(serializers.Serializer):
+    password = serializers.CharField(write_only=True)
 
 class UserRegisterSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, min_length=6, max_length=20)

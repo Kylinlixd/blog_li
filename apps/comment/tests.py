@@ -299,17 +299,41 @@ class PublicCommentVisibilityTests(APITestCase):
         self.assertFalse(Comment.objects.filter(content='不应写入').exists())
 
     def test_public_comment_submission_is_rate_limited(self):
-        payload = {
-            'dynamic_id': self.dynamic.pk,
-            'content': '限流测试评论',
-        }
-        for _ in range(10):
-            response = self.client.post('/api/blog/comments/', payload, format='json')
+        for index in range(5):
+            response = self.client.post('/api/blog/comments/', {
+                'dynamic_id': self.dynamic.pk,
+                'content': f'限流测试评论 {index}',
+            }, format='json')
             self.assertEqual(response.status_code, status.HTTP_200_OK)
 
-        response = self.client.post('/api/blog/comments/', payload, format='json')
+        response = self.client.post('/api/blog/comments/', {
+            'dynamic_id': self.dynamic.pk,
+            'content': '第六条限流测试评论',
+        }, format='json')
 
         self.assertEqual(response.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+        self.assertFalse(Comment.objects.filter(content='第六条限流测试评论').exists())
+
+    def test_public_comment_honeypot_rejects_automated_submissions(self):
+        response = self.client.post('/api/blog/comments/', {
+            'dynamic_id': self.dynamic.pk,
+            'content': '机器人填写的评论',
+            'hp': 'http://spam.example.com',
+        }, format='json')
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(Comment.objects.filter(content='机器人填写的评论').exists())
+
+    def test_public_comment_list_is_rate_limited(self):
+        from unittest.mock import patch
+        from blog.throttling import CommentListThrottle
+
+        with patch.dict(CommentListThrottle.THROTTLE_RATES, {'public_comment_list': '2/minute'}):
+            for _ in range(2):
+                response = self.client.get('/api/blog/comments/', {'dynamic_id': self.dynamic.pk})
+                self.assertEqual(response.status_code, status.HTTP_200_OK)
+            limited = self.client.get('/api/blog/comments/', {'dynamic_id': self.dynamic.pk})
+            self.assertEqual(limited.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
 
 
 class CommentNotificationTests(APITestCase):

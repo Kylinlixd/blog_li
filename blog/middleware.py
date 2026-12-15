@@ -6,7 +6,9 @@ from django.core.exceptions import PermissionDenied, ObjectDoesNotExist
 from django.db import IntegrityError
 from django.conf import settings
 import logging
+import re
 import traceback
+import time
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 import uuid
 from django.core.cache import cache
@@ -15,6 +17,19 @@ from django.db import close_old_connections
 from blog.request_utils import get_client_ip
 
 logger = logging.getLogger(__name__)
+
+# 常见脚本/无头浏览器 UA 特征。搜索引擎爬虫 UA 先放行，避免误伤 SEO。
+AUTOMATION_UA_PATTERN = re.compile(
+    r'(python-requests|python-urllib|aiohttp|httpx|scrapy|curl/|wget/|'
+    r'go-http-client|java/|apache-httpclient|libwww-perl|headlesschrome|'
+    r'phantomjs|selenium|puppeteer|playwright|webdriver)',
+    re.IGNORECASE,
+)
+SEARCH_ENGINE_UA_PATTERN = re.compile(
+    r'(googlebot|bingbot|baiduspider|sogou|360spider|yandexbot|duckduckbot|'
+    r'applebot|slurp|twitterbot|facebookexternalhit|bytespider)',
+    re.IGNORECASE,
+)
 
 
 class IpSecurityMiddleware(MiddlewareMixin):
@@ -58,6 +73,73 @@ class IpSecurityMiddleware(MiddlewareMixin):
                 }, status=429)
                 response['Retry-After'] = str(rule.window_seconds or 60)
                 return response
+        return None
+
+
+class PublicAntiScrapeMiddleware(MiddlewareMixin):
+    """Throttle and reject automated scraping of public blog APIs.
+
+    * Known scripting/headless user agents are rejected outright on /api/blog/.
+    * Anonymous reads are additionally capped per IP in a fixed window across
+      all public endpoints, so distributing requests across list/detail/search
+      endpoints cannot bypass per-endpoint DRF throttles.
+    """
+
+    def process_request(self, request):
+        if not getattr(settings, 'PUBLIC_ANTI_SCRAPE_ENABLED', True):
+            return None
+        if request.method == 'OPTIONS' or not request.path.startswith('/api/blog/'):
+            return None
+
+        rule = getattr(request, 'access_security_rule', None)
+        if rule is not None and getattr(rule, 'rule_type', '') == 'whitelist':
+            return None
+
+        user_agent = request.META.get('HTTP_USER_AGENT', '') or ''
+        if (
+            user_agent
+            and not SEARCH_ENGINE_UA_PATTERN.search(user_agent)
+            and AUTOMATION_UA_PATTERN.search(user_agent)
+        ):
+            request.access_security_action = 'blocked'
+            return JsonResponse({
+                'code': 403,
+                'message': '禁止自动化抓取公开内容',
+                'data': None,
+            }, status=403)
+
+        if request.method not in ('GET', 'HEAD'):
+            return None
+
+        ip_address = get_client_ip(request)
+        if not ip_address:
+            return None
+
+        window = max(1, int(getattr(settings, 'PUBLIC_ANTI_SCRAPE_WINDOW', 60)))
+        limit = max(1, int(getattr(settings, 'PUBLIC_ANTI_SCRAPE_RATE', 90)))
+        now = int(time.time())
+        bucket = now // window
+        elapsed = now % window
+        retry_after = max(1, window - elapsed)
+        key = f'public_antiscrape:{ip_address}:{bucket}'
+        timeout = window * 2
+        if cache.add(key, 1, timeout=timeout):
+            count = 1
+        else:
+            try:
+                count = cache.incr(key)
+            except ValueError:
+                cache.set(key, 1, timeout=timeout)
+                count = 1
+        if count > limit:
+            request.access_security_action = 'rate_limited'
+            response = JsonResponse({
+                'code': 429,
+                'message': '访问过于频繁，请稍后再试',
+                'data': {'retry_after': retry_after},
+            }, status=429)
+            response['Retry-After'] = str(retry_after)
+            return response
         return None
 
 

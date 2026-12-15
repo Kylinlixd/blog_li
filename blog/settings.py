@@ -94,6 +94,7 @@ MIDDLEWARE = [
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'blog.middleware.RequestIdMiddleware',
     'blog.middleware.IpSecurityMiddleware',
+    'blog.middleware.PublicAntiScrapeMiddleware',
     'blog.middleware.APIExceptionMiddleware',
     'blog.middleware.AccessLogMiddleware',
 ]
@@ -170,6 +171,15 @@ CACHES = {
     }
 }
 
+if 'test' in sys.argv:
+    # 测试套件串行运行，内存缓存避免跨测试残留的限流计数，也不依赖可写目录。
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': 'blog-test-cache',
+        }
+    }
+
 # AccessLog 落库方式：默认走内存队列由后台线程批量写入（响应路径不再
 # 阻塞 INSERT）；置 True 切回每请求同步写（部分测试依赖立即可见）。
 ACCESS_LOG_SYNC = False
@@ -218,6 +228,26 @@ else:
             'OPTIONS': {'charset': 'utf8mb4'},
         }
     }
+
+# ---------- 登录安全：滑动验证码 / 失败限流 / 两步验证 ----------
+# 滑动图形验证码（服务端生成 PNG，答案只存缓存，一次有效）
+LOGIN_CAPTCHA_ENABLED = env_bool('LOGIN_CAPTCHA_ENABLED', True)
+LOGIN_CAPTCHA_TTL = int(os.getenv('LOGIN_CAPTCHA_TTL', '120'))
+LOGIN_CAPTCHA_TOLERANCE = int(os.getenv('LOGIN_CAPTCHA_TOLERANCE', '5'))
+# 同一 IP+账号连续失败达到上限后锁定；同一 IP 跨账号的失败总上限更宽。
+LOGIN_MAX_FAILURES = int(os.getenv('LOGIN_MAX_FAILURES', '5'))
+LOGIN_IP_MAX_FAILURES = int(os.getenv('LOGIN_IP_MAX_FAILURES', '15'))
+LOGIN_FAILURE_WINDOW = int(os.getenv('LOGIN_FAILURE_WINDOW', '900'))
+LOGIN_LOCKOUT_SECONDS = int(os.getenv('LOGIN_LOCKOUT_SECONDS', '900'))
+# 两步验证（TOTP，兼容 Google Authenticator / 1Password 等身份验证器）
+TWO_FACTOR_ENABLED = env_bool('TWO_FACTOR_ENABLED', True)
+TWO_FACTOR_ISSUER = env_str('TWO_FACTOR_ISSUER', 'SilentTime')
+TWO_FACTOR_CHALLENGE_TTL = int(os.getenv('TWO_FACTOR_CHALLENGE_TTL', '300'))
+TWO_FACTOR_MAX_ATTEMPTS = int(os.getenv('TWO_FACTOR_MAX_ATTEMPTS', '5'))
+# 公开内容防爬：单 IP 短窗口总请求上限 + 已知脚本 UA 直接拒绝
+PUBLIC_ANTI_SCRAPE_ENABLED = env_bool('PUBLIC_ANTI_SCRAPE_ENABLED', True)
+PUBLIC_ANTI_SCRAPE_RATE = int(os.getenv('PUBLIC_ANTI_SCRAPE_RATE', '90'))
+PUBLIC_ANTI_SCRAPE_WINDOW = int(os.getenv('PUBLIC_ANTI_SCRAPE_WINDOW', '60'))
 
 # 跨域配置
 CORS_ALLOWED_ORIGINS = env_list(
@@ -278,8 +308,13 @@ REST_FRAMEWORK = {
     # 客户端轮换伪造 XFF 即可绕过全部匿名限流（含登录爆破与匿名评论）。
     'NUM_PROXIES': 1,
     'DEFAULT_THROTTLE_RATES': {
-        'login': '10/minute',
-        'public_comment': '10/minute',
+        'login': '20/minute',
+        'login_2fa': '20/minute',
+        'captcha': '30/minute',
+        # 公开评论：短窗口防刷屏 + 小时窗口防持续灌水；读取也限速防批量抓取
+        'public_comment_minute': '5/minute',
+        'public_comment_hour': '30/hour',
+        'public_comment_list': '60/minute',
         # 公开写接口原本完全无限速：匿名脚本可以无限刷点赞/浏览
         'public_like': '30/minute',
         'public_view': '120/minute',

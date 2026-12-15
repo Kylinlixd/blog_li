@@ -13,6 +13,10 @@ class User(AbstractUser):
     permissions = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    # 两步验证（TOTP）。密钥仅服务端使用，从不通过序列化接口返回。
+    totp_secret = models.CharField(max_length=64, blank=True, default='', verbose_name='TOTP密钥')
+    totp_enabled = models.BooleanField(default=False, verbose_name='两步验证已启用')
+    totp_recovery_codes = models.JSONField(default=list, blank=True, verbose_name='两步验证恢复码')
     
     class Meta:
         db_table = 'user'

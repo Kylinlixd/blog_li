@@ -85,10 +85,12 @@ class PublicCommentSerializer(CommentSerializer):
 class CommentCreateSerializer(serializers.ModelSerializer):
     dynamic_id = serializers.IntegerField(write_only=True)
     parent_id = serializers.IntegerField(write_only=True, required=False, allow_null=True)
+    # 蜜罐字段：正常浏览器不会填写，机器人批量填充表单时会落入此字段。
+    hp = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=100)
     
     class Meta:
         model = Comment
-        fields = ['content', 'dynamic_id', 'nickname', 'email', 'website', 'parent_id']
+        fields = ['content', 'dynamic_id', 'nickname', 'email', 'website', 'parent_id', 'hp']
         extra_kwargs = {
             'content': {'max_length': 2000, 'allow_blank': False, 'trim_whitespace': True},
             'nickname': {'max_length': 50, 'allow_blank': True},
@@ -114,6 +116,10 @@ class CommentCreateSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
+        # 蜜罐被填写视为自动化提交；直接拒绝且不写入任何数据。
+        if (attrs.get('hp') or '').strip():
+            raise serializers.ValidationError('评论提交失败，请稍后重试')
+        attrs.pop('hp', None)
         parent_id = attrs.get('parent_id')
         dynamic_id = attrs.get('dynamic_id')
         if parent_id:

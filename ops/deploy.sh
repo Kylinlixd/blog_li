@@ -44,7 +44,9 @@ echo "==> 5/6 重启服务"
 ssh "$SERVER" "systemctl restart blog-li && sleep 4 && echo -n 'blog-li: ' && systemctl is-active blog-li"
 
 echo "==> 6/6 健康检查（服务器本地）"
-ssh "$SERVER" "curl -s -o /dev/null -w 'api: %{http_code}\n' -H 'Host: leexd.top' -H 'X-Forwarded-Proto: https' http://127.0.0.1:8000/api/blog/dynamics/; curl -s -o /dev/null -w 'search: %{http_code}\n' -H 'Host: leexd.top' -H 'X-Forwarded-Proto: https' 'http://127.0.0.1:8000/api/blog/search/?keyword=blog&pageSize=1'"
+# 公开接口会拦截 curl/python-requests 等脚本 UA，健康检查使用普通浏览器 UA
+HEALTH_UA='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
+ssh "$SERVER" "curl -s -o /dev/null -w 'api: %{http_code}\n' -A '$HEALTH_UA' -H 'Host: leexd.top' -H 'X-Forwarded-Proto: https' http://127.0.0.1:8000/api/blog/dynamics/; curl -s -o /dev/null -w 'search: %{http_code}\n' -A '$HEALTH_UA' -H 'Host: leexd.top' -H 'X-Forwarded-Proto: https' 'http://127.0.0.1:8000/api/blog/search/?keyword=blog&pageSize=1'"
 
 echo
 echo "部署完成。回滚命令："

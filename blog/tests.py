@@ -1,4 +1,5 @@
 import os
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.test import SimpleTestCase, override_settings
@@ -8,7 +9,7 @@ from django.core.cache import cache
 from django.urls import Resolver404, resolve
 
 from blog.env import env_bool, env_list
-from blog.middleware import RequestIdMiddleware
+from blog.middleware import PublicAntiScrapeMiddleware, RequestIdMiddleware
 from blog.request_utils import get_client_ip
 
 
@@ -127,3 +128,63 @@ class ClientIpTests(SimpleTestCase):
         request = self.factory.get('/api/stats/', REMOTE_ADDR='127.0.0.1')
 
         self.assertEqual(get_client_ip(request), '127.0.0.1')
+
+
+@override_settings(PUBLIC_ANTI_SCRAPE_RATE=3, PUBLIC_ANTI_SCRAPE_WINDOW=60)
+class PublicAntiScrapeMiddlewareTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+        self.factory = RequestFactory()
+        self.middleware = PublicAntiScrapeMiddleware(lambda request: HttpResponse())
+
+    def test_rate_limits_public_reads_per_ip(self):
+        for _ in range(3):
+            request = self.factory.get('/api/blog/dynamics/', REMOTE_ADDR='203.0.113.10')
+            self.assertIsNone(self.middleware.process_request(request))
+
+        blocked = self.factory.get('/api/blog/dynamics/', REMOTE_ADDR='203.0.113.10')
+        response = self.middleware.process_request(blocked)
+
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(blocked.access_security_action, 'rate_limited')
+        self.assertGreater(int(response['Retry-After']), 0)
+
+        # 另一个 IP 不受影响
+        other = self.factory.get('/api/blog/dynamics/', REMOTE_ADDR='203.0.113.11')
+        self.assertIsNone(self.middleware.process_request(other))
+
+    def test_blocks_known_automation_user_agents(self):
+        request = self.factory.get(
+            '/api/blog/dynamics/',
+            REMOTE_ADDR='203.0.113.12',
+            HTTP_USER_AGENT='python-requests/2.34.2',
+        )
+
+        response = self.middleware.process_request(request)
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(request.access_security_action, 'blocked')
+
+    def test_allows_search_engine_crawlers(self):
+        request = self.factory.get(
+            '/api/blog/dynamics/',
+            REMOTE_ADDR='203.0.113.13',
+            HTTP_USER_AGENT='Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+        )
+
+        self.assertIsNone(self.middleware.process_request(request))
+
+    def test_exempts_whitelisted_requests(self):
+        request = self.factory.get(
+            '/api/blog/dynamics/',
+            REMOTE_ADDR='203.0.113.14',
+            HTTP_USER_AGENT='python-requests/2.34.2',
+        )
+        request.access_security_rule = SimpleNamespace(rule_type='whitelist')
+
+        self.assertIsNone(self.middleware.process_request(request))
+
+    def test_does_not_limit_non_public_endpoints(self):
+        for _ in range(10):
+            request = self.factory.get('/api/stats/', REMOTE_ADDR='203.0.113.15')
+            self.assertIsNone(self.middleware.process_request(request))

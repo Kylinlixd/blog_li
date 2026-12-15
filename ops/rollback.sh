@@ -22,7 +22,9 @@ ssh "$SERVER" "set -e; test -f '${ARCHIVE}'; tar xzf '${ARCHIVE}' -C '${REMOTE_D
   cd '${REMOTE_DIR}' && set -a && . ./.env && set +a && .venv/bin/python manage.py check"
 
 echo "==> 3/3 重启并检查"
+# 公开接口会拦截 curl 等脚本 UA，检查请求使用普通浏览器 UA
+HEALTH_UA='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
 ssh "$SERVER" "systemctl restart blog-li && sleep 4 && echo -n 'blog-li: ' && systemctl is-active blog-li; \
-  curl -s -o /dev/null -w 'api: %{http_code}\n' -H 'Host: leexd.top' -H 'X-Forwarded-Proto: https' http://127.0.0.1:8000/api/blog/dynamics/"
+  curl -s -o /dev/null -w 'api: %{http_code}\n' -A '$HEALTH_UA' -H 'Host: leexd.top' -H 'X-Forwarded-Proto: https' http://127.0.0.1:8000/api/blog/dynamics/"
 
 echo "回滚完成"

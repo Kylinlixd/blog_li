@@ -11,7 +11,7 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.views import APIView
-from rest_framework.throttling import ScopedRateThrottle
+from blog.throttling import CommentMinuteThrottle, CommentHourThrottle, CommentListThrottle
 from .models import Comment, CommentReadReceipt, CommentReadState
 from .serializers import (
     CommentSerializer, CommentCreateSerializer,
@@ -40,7 +40,6 @@ class CommentViewSet(ModelViewSet):
     queryset = Comment.objects.select_related('author', 'dynamic')
     permission_classes = [IsContentEditor]
     pagination_class = CommentPagination
-    throttle_scope = 'public_comment'
     
     def get_permissions(self):
         if self.action in {'unread_summary', 'mark_read'}:
@@ -53,7 +52,7 @@ class CommentViewSet(ModelViewSet):
 
     def get_throttles(self):
         if self.action == 'create' and is_public_blog_request(self.request):
-            return [ScopedRateThrottle()]
+            return [CommentMinuteThrottle(), CommentHourThrottle()]
         return []
     
     def dispatch(self, request, *args, **kwargs):
@@ -256,10 +255,14 @@ class CommentViewSet(ModelViewSet):
 
 class BlogCommentView(APIView):
     permission_classes = [AllowAny]
-    throttle_scope = 'public_comment'
 
     def get_throttles(self):
-        return [ScopedRateThrottle()] if self.request.method == 'POST' else []
+        if self.request.method == 'POST':
+            return [CommentMinuteThrottle(), CommentHourThrottle()]
+        # 评论列表同样按 IP 限速，降低批量翻页抓取的效率
+        if self.request.method == 'GET':
+            return [CommentListThrottle()]
+        return []
     
     def get(self, request):
         """获取评论列表"""
